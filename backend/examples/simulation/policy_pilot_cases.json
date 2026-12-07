@@ -166,7 +166,7 @@
           }
         }
       ],
-      "review": "Minta nilai truk bulat atau klarifikasi maksud. Validator generik belum mempunyai batas integer khusus armada."
+      "review": "Minta nilai truk bulat atau klarifikasi maksud. Pertahankan integerOnly pada parameter jumlah armada dan periksa bahwa hasil terakhir tetap tersimpan."
     },
     {
       "id": "P10",

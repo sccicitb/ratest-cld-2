@@ -197,6 +197,8 @@ def test_non_finite_calculations_and_comparisons_are_rejected(payload, kind):
         payload["scenarios"][0]["overrides"]["fleet"]["value"] = 1e308
         payload["outputs"][0]["expression"] = "fleet"
     else:
+        # Exercise percentage overflow with a continuous, near-zero denominator.
+        parameter["integerOnly"] = False
         parameter["baselineValue"] = 1e-308
         payload["outputs"][0]["expression"] = "fleet"
     with pytest.raises(SimulationError) as exc:

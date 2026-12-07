@@ -7,9 +7,19 @@ declarations at this stage: they are never parsed or executed by these schemas.
 
 from __future__ import annotations
 
+import math
 from typing import Annotated, Literal
 
-from pydantic import ConfigDict, Field, StrictFloat, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictFloat,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 
 from app.schema_base import CamelModel
 
@@ -45,6 +55,29 @@ class SimulationParameter(SimulationModel):
     origin: ValueOrigin
     minimum: StrictFloat | None = None
     maximum: StrictFloat | None = None
+    integer_only: StrictBool = Field(
+        default=False,
+        validate_default=True,
+        description=(
+            "Set true for counts of indivisible units, based on the meaning and unit. "
+            "Measurements, rates and averages may be fractional. The word 'jumlah' alone "
+            "does not imply an integer. Reuse the same ID for the same quantity on follow-ups "
+            "and retries; give a different quantity (such as its average) its own ID. "
+            "Ask the user to correct a fractional count; never round it or relax the rule."
+        ),
+    )
+
+    @field_validator("integer_only")
+    @classmethod
+    def retain_integer_rule(cls, value: bool, info: ValidationInfo) -> bool:
+        # Remember explicit declarations even if another field fails validation.
+        integer_ids = (info.context or {}).get("integer_parameter_ids")
+        parameter_id = info.data.get("id")
+        if integer_ids is None or parameter_id is None:
+            return value
+        if value:
+            integer_ids.add(parameter_id)
+        return parameter_id in integer_ids
 
     @model_validator(mode="after")
     def validate_bounds(self) -> SimulationParameter:
@@ -54,6 +87,19 @@ class SimulationParameter(SimulationModel):
         return self
 
     def check_value(self, value: float) -> None:
+        if self.integer_only and math.isfinite(value) and value % 1 != 0:
+            raise PydanticCustomError(
+                "integer_required",
+                "{label} harus berupa bilangan bulat.",
+                {
+                    "label": self.label,
+                    "choices": [
+                        n for n in (math.floor(value), math.ceil(value))
+                        if (self.minimum is None or n >= self.minimum)
+                        and (self.maximum is None or n <= self.maximum)
+                    ],
+                },
+            )
         if self.minimum is not None and value < self.minimum:
             raise ValueError(f"parameter {self.id}: value is below minimum")
         if self.maximum is not None and value > self.maximum:

@@ -163,7 +163,9 @@ def _call_definition(definition, call_id="calculate"):
     return ModelChunk(type="tool_call", id=call_id, name="run_simulation", arguments=definition)
 
 
-def _guard_turn(simulation_session, script, *, seed=False, registry=None):
+def _guard_turn(
+    simulation_session, script, *, seed=False, registry=None, message="Permintaan simulasi uji"
+):
     from app.chat.loop import run_turn
     from app.tools.builtin.run_simulation import RunSimulation
     from app.tools.context import ToolContext
@@ -200,7 +202,7 @@ def _guard_turn(simulation_session, script, *, seed=False, registry=None):
                 async for e in run_turn(
                     db=db,
                     session=session,
-                    message="Permintaan simulasi uji",
+                    message=message,
                     registry=registry or build_turn_registry(),
                     model=model,
                     ctx=ctx,
@@ -223,6 +225,90 @@ def _guard_turn(simulation_session, script, *, seed=False, registry=None):
             return events, saved, before, after
 
     return asyncio.run(execute())
+
+
+def _tank_definition():
+    origin = {"kind": "synthetic", "description": "Data contoh"}
+    return {
+        "title": "Persediaan air",
+        "objective": "Bandingkan volume air",
+        "parameters": [
+            {
+                "id": "tanks",
+                "label": "Jumlah tangki fisik",
+                "unit": "tangki",
+                "baselineValue": 2,
+                "integerOnly": True,
+                "origin": origin,
+            },
+            {
+                "id": "volume",
+                "label": "Isi per tangki",
+                "unit": "liter/tangki",
+                "baselineValue": 12.5,
+                "origin": origin,
+            },
+        ],
+        "outputs": [
+            {"id": "total", "label": "Total air", "unit": "liter", "expression": "tanks * volume"}
+        ],
+        "scenarios": [
+            {
+                "id": "three",
+                "label": "Tiga tangki",
+                "overrides": {"tanks": {"value": 3, "origin": origin}},
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("flag", [{}, {"integerOnly": False}])
+def test_set_total_keeps_saved_rule_and_previous_card(simulation_session, flag):
+    definition = _tank_definition()
+    events, _, _, initial = _guard_turn(
+        simulation_session,
+        [[_call_definition(definition)], [ModelChunk(type="text", text="Selesai.")]],
+    )
+    card = next(e["reports"][0] for e in events if e["type"] == "simulation_result")
+    assert card["result"]["scenarios"][0]["outputs"]["total"]["scenarioValue"] == 37.5
+    assert card["result"]["definition"]["parameters"][0]["integerOnly"] is True
+    assert card["result"]["definition"]["parameters"][1]["integerOnly"] is False
+
+    definition["parameters"][0].pop("integerOnly")
+    definition["parameters"][0].update(flag)
+    definition["scenarios"][0]["overrides"]["tanks"]["value"] = 3.5
+    rounded = deepcopy(definition)
+    rounded["scenarios"][0]["overrides"]["tanks"]["value"] = 4
+    events, saved, before, after = _guard_turn(
+        simulation_session,
+        [[_call_definition(definition), _call_definition(rounded, "retry")]],
+        message="Jadikan jumlah tangki fisiknya 3,5.",
+    )
+    assert "Jumlah tangki fisik harus berupa bilangan bulat." in saved
+    assert "Berapa nilai bulat" in saved
+    assert "```citya-choices\nGunakan nilai akhir 3 untuk Jumlah tangki fisik.\n" in saved
+    assert "Gunakan nilai akhir 4 untuk Jumlah tangki fisik." in saved
+    assert not any(e["type"] == "simulation_result" for e in events)
+    assert initial == before == after
+    factory, session_id, _ = simulation_session
+    with factory() as db:
+        answers = db.query(Message).filter_by(session_id=session_id, role="assistant").all()
+        assert [answer.simulation_results for answer in answers if answer.simulation_results] == [
+            [card]
+        ]
+
+
+def test_failed_first_definition_cannot_drop_integer_rule_on_retry(simulation_session):
+    rejected = _tank_definition()
+    rejected["parameters"][0].pop("origin")
+    retry = _tank_definition()
+    retry["parameters"][0].pop("integerOnly")
+    retry["parameters"][0]["baselineValue"] = 3.5
+    _, saved, before, after = _guard_turn(
+        simulation_session, [[_call_definition(rejected)], [_call_definition(retry, "retry")]]
+    )
+    assert "Jumlah tangki fisik harus berupa bilangan bulat." in saved
+    assert before is None and after is None
 
 
 @pytest.mark.parametrize("seed", [False, True])

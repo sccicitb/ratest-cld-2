@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 from pydantic import ValidationError
+from pydantic_core import PydanticCustomError
 
 from app.simulation.conversation import ConversationError, owned_session, save_result
 from app.simulation.engine import SimulationError, run_simulation
@@ -35,6 +36,28 @@ def _error(code: str, message: str, **details) -> str:
 
 def _input_error(message: str, **details) -> str:
     return _error("invalid_input", message, hint=_INPUT_HINT, **details)
+
+
+def integer_correction(ctx: ToolContext, exc: ValueError) -> str | None:
+    """Send the parameter-specific error to chat and wait for a user-supplied value."""
+    if isinstance(exc, ValidationError):
+        issue = next(
+            (e for e in exc.errors(include_input=False) if e["type"] == "integer_required"),
+            None,
+        )
+        if issue is None:
+            return None
+        message, details = issue["msg"], issue["ctx"]
+    elif isinstance(exc, PydanticCustomError) and exc.type == "integer_required":
+        message, details = str(exc), exc.context
+    else:
+        return None
+    ctx.simulation_reply = f"{message} Berapa nilai bulat yang ingin digunakan?"
+    label = " ".join(details["label"].split())
+    choices = [f"Gunakan nilai akhir {n} untuk {label}." for n in details["choices"]]
+    if choices:
+        ctx.simulation_reply += "\n\n```citya-choices\n" + "\n".join(choices) + "\n```"
+    return _error("integer_required", ctx.simulation_reply)
 
 
 def _definition_args(args: dict) -> dict:
@@ -125,8 +148,17 @@ class RunSimulation:
             if isinstance(collection, list) and len(collection) > limit:
                 return _error("input_limit", f"At most {limit} {field} are supported")
         try:
-            definition = SimulationDefinition.model_validate(args)
+            previous = (session.simulation_state or {}).get("result", {}).get("definition", {})
+            ctx.integer_parameter_ids.update(
+                p["id"] for p in previous.get("parameters", []) if p.get("integerOnly")
+            )
+            definition = SimulationDefinition.model_validate(
+                args, context={"integer_parameter_ids": ctx.integer_parameter_ids}
+            )
         except ValidationError as exc:
+            correction = integer_correction(ctx, exc)
+            if correction:
+                return correction
             issues = [
                 {
                     "field": ".".join(str(part) for part in issue["loc"]),

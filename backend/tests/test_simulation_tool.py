@@ -142,7 +142,11 @@ def test_schema_is_complete_and_resolvable_and_has_no_scope_arguments():
     parameters = schema["parameters"]
     Draft202012Validator.check_schema(parameters)
     Draft202012Validator(parameters).validate(json.loads(EXAMPLE.read_text("utf-8")))
-    assert "baselineValue" in parameters["$defs"]["SimulationParameter"]["properties"]
+    parameter_schema = parameters["$defs"]["SimulationParameter"]
+    assert "baselineValue" in parameter_schema["properties"]
+    assert parameter_schema["properties"]["integerOnly"]["type"] == "boolean"
+    assert parameter_schema["properties"]["integerOnly"]["default"] is False
+    assert "integerOnly" not in parameter_schema["required"]
     assert "userId" not in parameters["properties"]
     assert "sessionId" not in parameters["properties"]
     assert parameters["properties"]["scenarios"]["maxItems"] == 8

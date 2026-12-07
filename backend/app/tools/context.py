@@ -27,6 +27,7 @@ class ToolContext:
     simulation_selection: dict | None = None
     simulation_reply: str | None = None
     simulation_report: SimulationReport | None = None
+    integer_parameter_ids: set[str] = field(default_factory=set)
     on_progress: Callable[[str], None] | None = None
     pending_artifacts: list[dict] = field(default_factory=list)
     """Populated by `create_artifact`; drained by the loop for SSE events + message linkage."""

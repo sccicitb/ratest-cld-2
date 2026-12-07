@@ -9,6 +9,7 @@ from app.simulation.conversation import (
     resolve_clarification,
 )
 from app.simulation.schemas import Identifier, SimulationModel
+from app.tools.builtin.run_simulation import integer_correction
 
 
 class RequestClarification(SimulationModel):
@@ -22,6 +23,13 @@ class ResolveClarification(SimulationModel):
     reference: str | None = Field(default=None, min_length=1, max_length=80)
     amount: StrictFloat | None = None
     cancel: bool = False
+
+
+def _clarification_error(ctx, exc, invalid_fields):
+    if correction := integer_correction(ctx, exc):
+        return correction
+    message = invalid_fields if isinstance(exc, ValidationError) else str(exc)[:500]
+    return json.dumps({"status": "error", "message": message}, ensure_ascii=False)
 
 
 class ClarifySimulation:
@@ -57,15 +65,10 @@ class ClarifySimulation:
                 else {"status": "needs_clarification", "pending": outcome}
             )
             return json.dumps(response, ensure_ascii=False, allow_nan=False)
-        except ValidationError:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "message": "Invalid clarification fields; check parameterId and finite amount.",
-                }
-            )
         except ValueError as exc:
-            return json.dumps({"status": "error", "message": str(exc)[:500]}, ensure_ascii=False)
+            return _clarification_error(
+                ctx, exc, "Invalid clarification fields; check parameterId and finite amount."
+            )
 
 
 class ResolveSimulationClarification:
@@ -88,12 +91,7 @@ class ResolveSimulationClarification:
                 ctx, parsed.question_id, parsed.reference, parsed.amount, parsed.cancel
             )
             return json.dumps(result, ensure_ascii=False, allow_nan=False)
-        except ValidationError:
-            return json.dumps(
-                {
-                    "status": "error",
-                    "message": "Invalid resolution fields; check questionId, reference and finite amount.",
-                }
-            )
         except ValueError as exc:
-            return json.dumps({"status": "error", "message": str(exc)[:500]}, ensure_ascii=False)
+            return _clarification_error(
+                ctx, exc, "Invalid resolution fields; check questionId, reference and finite amount."
+            )

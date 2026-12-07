@@ -112,6 +112,33 @@ def test_rejects_inverted_bounds(definition):
         SimulationDefinition.model_validate(definition)
 
 
+@pytest.mark.parametrize("value", [3, 3.0, 3.5])
+@pytest.mark.parametrize("location", ["baseline", "override"])
+def test_integer_constraint_checks_the_numeric_value(definition, location, value):
+    parameter = definition["parameters"][0]
+    parameter.update(integerOnly=True, label="Jumlah tangki")
+    if location == "baseline":
+        parameter["baselineValue"] = value
+    else:
+        definition["scenarios"][0]["overrides"]["fleet"]["value"] = value
+    if value == 3.5:
+        with pytest.raises(ValidationError, match="Jumlah tangki harus berupa bilangan bulat"):
+            SimulationDefinition.model_validate(definition)
+    else:
+        model = SimulationDefinition.model_validate(definition)
+        assert model.parameters[0].integer_only
+
+
+@pytest.mark.parametrize("flags", [{}, {"integerOnly": False}])
+def test_average_accepts_fractions_with_legacy_or_explicit_default(definition, flags):
+    parameter = definition["parameters"][0]
+    parameter.update(label="Rata-rata jumlah tangki per hari", baselineValue=3.5, **flags)
+    definition["scenarios"][0]["overrides"]["fleet"]["value"] = 4.25
+    model = SimulationDefinition.model_validate(definition)
+    assert model.parameters[0].baseline_value == 3.5
+    assert model.scenarios[0].overrides["fleet"].value == 4.25
+
+
 def test_rejects_unknown_override_parameter(definition):
     overrides = definition["scenarios"][0]["overrides"]
     overrides["unknown"] = overrides.pop("fleet")

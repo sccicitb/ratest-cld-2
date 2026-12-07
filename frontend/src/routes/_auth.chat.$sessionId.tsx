@@ -4,6 +4,7 @@ import { useParams } from "react-router";
 import { AssistantContent } from "@/components/chat/AssistantContent";
 import { Database, FileCode, Loader2 } from "lucide-react";
 
+import { ReplyChoices } from "@/components/chat/ReplyChoices";
 import { MessageBubble } from "@/components/chat/MessageBubble";
 import { StepTracker } from "@/components/chat/StepTracker";
 import { ThoughtsPanel } from "@/components/chat/ThoughtsPanel";
@@ -149,6 +150,13 @@ export default function ChatRoute() {
     requestAnimationFrame(() => scrollToBottom());
   };
 
+  const canChoose = !isStreaming && !activeTurn;
+  const writeReply = () => setFocusRequest(value => value + 1);
+  const pending = simulation?.pending;
+  const lastMessage = messages?.at(-1);
+  const pendingInFeed = pending && lastMessage?.role === "assistant"
+    && lastMessage.content.startsWith(pending.question + "\n\n1.");
+
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
@@ -191,35 +199,26 @@ export default function ChatRoute() {
             </div>
           )}
 
-          {messages?.map((message) => (
-            <MessageBubble key={message.id} message={message} />
+          {messages?.map(message => (
+            <MessageBubble
+              key={message.id}
+              message={pendingInFeed && canChoose && message === lastMessage
+                ? { ...message, content: pending.question } : message}
+              choices={canChoose && !pending && message === lastMessage && message.role === "assistant"
+                ? { choose: label => void sendMessage(label), write: writeReply } : undefined}
+            />
           ))}
 
-          {simulation?.pending && (
-            <section aria-label="Klarifikasi simulasi" className="rounded-xl border border-border bg-muted/50 p-4 text-sm">
-              <p className="mb-3 font-medium">{simulation.pending.question}</p>
-              <div className="flex flex-col items-start gap-2">
-                {simulation.pending.options.map((option) => (
-                  <Button
-                    key={option.id}
-                    variant="outline"
-                    className="h-auto whitespace-normal text-left"
-                    disabled={isStreaming || activeTurn}
-                    onClick={() => void sendMessage(option.label, undefined, {
-                      questionId: simulation.pending!.id,
-                      optionId: option.id,
-                    })}
-                  >
-                    {option.label}
-                  </Button>
-                ))}
-                <Button variant="ghost" disabled={isStreaming || activeTurn} onClick={() => setFocusRequest((value) => value + 1)}>
-                  Pilihan lain — tulis lewat chat
-                </Button>
-              </div>
-              <p className="mt-3 text-muted-foreground">{simulation.pending.kind === "select_scenario"
-                ? "Pilih skenario lewat tombol atau chat, misalnya nama skenario atau nomor pilihannya. Memilih acuan tidak mengubah hasil."
-                : "Boleh juga menjawab lewat chat. Pilih acuan yang tercantum; kamu juga bisa mengubah jumlah penambahannya."}</p>
+          {pending && canChoose && (
+            <section aria-label={pending.question} className="ml-11">
+              {!pendingInFeed && <p className="text-sm font-medium">{pending.question}</p>}
+              <ReplyChoices options={pending.options} actions={{
+                choose: id => {
+                  const option = pending.options.find(item => item.id === id);
+                  if (option) void sendMessage(option.label, undefined, { questionId: pending.id, optionId: id });
+                },
+                write: writeReply,
+              }} />
             </section>
           )}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

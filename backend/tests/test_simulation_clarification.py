@@ -137,6 +137,56 @@ def test_invalid_engine_operation_does_not_consume_question(context):
     assert ctx.db.get(ChatSession, ctx.session_id).simulation_state == before
 
 
+@pytest.mark.parametrize("operation", ["options", "explicit", "resolve"])
+def test_fractional_followup_never_publishes_invalid_options_or_results(context, operation):
+    ctx, _ = context
+    registry = build_turn_registry()
+    name = "clarify_simulation"
+    args = {"parameterId": "fleet", "amount": 0.5}
+    if operation == "explicit":
+        args["reference"] = "baseline"
+    if operation == "resolve":
+        pending = request_clarification(ctx, "fleet", 2)
+        name = "resolve_simulation_clarification"
+        args = {"questionId": pending["id"], "reference": "baseline", "amount": 0.5}
+    before = deepcopy(ctx.db.get(ChatSession, ctx.session_id).simulation_state)
+    response = json.loads(asyncio.run(registry.execute(name, args, ctx)))
+    assert response["code"] == "integer_required"
+    assert "Jumlah armada harus berupa bilangan bulat." in ctx.simulation_reply
+    assert ctx.db.get(ChatSession, ctx.session_id).simulation_state == before
+
+
+def test_legacy_card_and_snapshot_without_integer_flag_allow_fractional_followup(
+    client, auth_headers, session_factory, demo_user
+):
+    session_id = client.post("/api/sessions", headers=auth_headers).json()["id"]
+    with session_factory() as db:
+        room = db.get(ChatSession, session_id)
+        ctx = ToolContext(demo_user["id"], session_id, db, client=None, embedder=None)
+        asyncio.run(RunSimulation().execute(json.loads(EXAMPLE.read_text()), ctx))
+        legacy = deepcopy(room.simulation_state)
+        for parameter in legacy["result"]["definition"]["parameters"]:
+            del parameter["integerOnly"]
+        room.simulation_state = legacy
+        db.add(
+            Message(
+                session_id=session_id,
+                role="assistant",
+                content="Hasil lama",
+                simulation_results=[{"result": legacy["result"]}],
+            )
+        )
+        db.commit()
+        result = request_clarification(ctx, "fleet", 0.5, "baseline")["result"]
+        assert result["scenarios"][0]["parameters"]["fleet"]["value"] == 10.5
+
+    history = client.get(f"/api/sessions/{session_id}/messages", headers=auth_headers)
+    assert history.status_code == 200
+    old_result = history.json()[0]["simulationResults"][0]["result"]
+    assert old_result["baseline"]["outputs"]["total"] == 50
+    assert not any(p.get("integerOnly") for p in old_result["definition"]["parameters"])
+
+
 def test_clicked_selection_bypasses_model_and_is_persisted(context):
     ctx, _ = context
     pending = request_clarification(ctx, "fleet", 5)

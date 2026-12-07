@@ -1,3 +1,4 @@
+import type { ChoiceActions } from "./ReplyChoices";
 import { memo } from "react";
 import { AssistantContent } from "@/components/chat/AssistantContent";
 import { motion } from "framer-motion";
@@ -58,7 +59,9 @@ function AttachmentChip({
 
 export const MessageBubble = memo(function MessageBubble({
   message,
+  choices,
 }: {
+  choices?: ChoiceActions;
   message: Message;
 }) {
   const { speak, stop, isSpeaking, isSupported } = useVoiceSynthesis();
@@ -115,7 +118,7 @@ export const MessageBubble = memo(function MessageBubble({
               <p className="whitespace-pre-wrap">{message.content}</p>
             </div>
           ) : (
-            <AssistantContent content={message.content} simulationResults={message.simulationResults} />
+            <AssistantContent choices={choices} content={message.content} simulationResults={message.simulationResults} />
           )
         )}
 
